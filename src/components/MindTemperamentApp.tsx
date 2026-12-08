@@ -1,17 +1,34 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Clock, Compass, FileText, History, Layers, Users } from 'lucide-react';
-import { CHARACTER_SCALES, SCALE_META, TEMPERAMENT_SCALES } from '@/lib/questions';
+import {
+  ArrowRight,
+  BookmarkCheck,
+  Check,
+  Clock,
+  Compass,
+  FileText,
+  History,
+  Layers,
+  Link2,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import { CHARACTER_SCALES, getQuestionsByMode, SCALE_META, TEMPERAMENT_SCALES } from '@/lib/questions';
 import { evaluateAnswers } from '@/lib/scoring';
 import {
   clearProgressFromStorage,
   decodeCodeToProfile,
+  decodeCodeToProgress,
   encodeProfileToCode,
+  encodeProgressToCode,
+  findNextUnansweredIndex,
+  formatSavedTimeLabel,
   loadLatestProfileFromStorage,
   loadProgressFromStorage,
   SavedProgress,
   saveLatestProfileToStorage,
+  saveProgressToStorage,
 } from '@/lib/share';
 import { AssessmentMode, AssessmentProfile } from '@/lib/types';
 import { QuizRunner } from './QuizRunner';
@@ -26,10 +43,14 @@ export function MindTemperamentApp() {
 
   const [savedProgress, setSavedProgress] = useState<SavedProgress | null>(null);
   const [latestSavedProfile, setLatestSavedProfile] = useState<AssessmentProfile | null>(null);
+  const [justSavedBanner, setJustSavedBanner] = useState<boolean>(false);
+  const [pendingOverwriteMode, setPendingOverwriteMode] = useState<AssessmentMode | null>(null);
+  const [resumeLinkCopied, setResumeLinkCopied] = useState<boolean>(false);
 
   const [activeProfile, setActiveProfile] = useState<AssessmentProfile | null>(null);
   const [partnerProfile, setPartnerProfile] = useState<AssessmentProfile | null>(null);
   const [invitedPartner, setInvitedPartner] = useState<AssessmentProfile | null>(null);
+  const [invitedRawCode, setInvitedRawCode] = useState<string | null>(null);
   const [initialReportTab, setInitialReportTab] = useState<ReportTab>('profile');
 
   const [resumeState, setResumeState] = useState<{
@@ -37,7 +58,7 @@ export function MindTemperamentApp() {
     index?: number;
   }>({});
 
-  // 초기 마운트: URL 공유 파라미터(?r=, ?invite=, ?p=) 및 localStorage 복원
+  // 초기 마운트: URL 공유 파라미터(?r=, ?resume=, ?invite=, ?p=) 및 localStorage 복원
   useEffect(() => {
     window.queueMicrotask(() => {
       const progress = loadProgressFromStorage();
@@ -49,6 +70,32 @@ export function MindTemperamentApp() {
       const resultCode = params.get('r');
       const partnerCode = params.get('p');
       const inviteCode = params.get('invite');
+      const resumeCode = params.get('resume');
+
+      if (inviteCode) {
+        const inviter = decodeCodeToProfile(inviteCode);
+        if (inviter) {
+          setInvitedPartner(inviter);
+          setInvitedRawCode(inviteCode);
+        }
+      }
+
+      // 기기 간 이어하기 링크(?resume=)로 접속한 경우 즉시 복원 후 설문 화면 진입
+      if (resumeCode) {
+        const restored = decodeCodeToProgress(resumeCode);
+        if (restored) {
+          saveProgressToStorage(restored);
+          setSavedProgress(restored);
+          setSelectedMode(restored.mode);
+          setNickname(restored.nickname);
+          setResumeState({
+            answers: restored.answers,
+            index: restored.currentIndex,
+          });
+          setStage('quiz');
+          return;
+        }
+      }
 
       if (resultCode) {
         const decodedMe = decodeCodeToProfile(resultCode);
@@ -65,32 +112,62 @@ export function MindTemperamentApp() {
           return;
         }
       }
-
-      if (inviteCode) {
-        const inviter = decodeCodeToProfile(inviteCode);
-        if (inviter) {
-          setInvitedPartner(inviter);
-        }
-      }
     });
   }, []);
 
-  const handleStartNewQuiz = (mode: AssessmentMode) => {
+  const hasSavedAnswers =
+    Boolean(savedProgress) && Object.keys(savedProgress?.answers ?? {}).length > 0;
+
+  const executeStartFreshQuiz = (mode: AssessmentMode) => {
     clearProgressFromStorage();
+    setSavedProgress(null);
+    setPendingOverwriteMode(null);
+    setJustSavedBanner(false);
     setSelectedMode(mode);
     setResumeState({});
     setStage('quiz');
   };
 
+  const handleRequestStartNewQuiz = (mode: AssessmentMode) => {
+    // 저장된 설문이 있으면 실수로 덮어쓰지 않도록 먼저 확인 가드를 띄움
+    if (hasSavedAnswers) {
+      setPendingOverwriteMode(mode);
+      return;
+    }
+    executeStartFreshQuiz(mode);
+  };
+
   const handleResumeQuiz = () => {
     if (!savedProgress) return;
+    const nextIdx = findNextUnansweredIndex(
+      savedProgress.mode,
+      savedProgress.answers,
+      savedProgress.currentIndex
+    );
     setSelectedMode(savedProgress.mode);
     setNickname(savedProgress.nickname);
+    setPendingOverwriteMode(null);
+    setJustSavedBanner(false);
     setResumeState({
       answers: savedProgress.answers,
-      index: savedProgress.currentIndex,
+      index: nextIdx,
     });
     setStage('quiz');
+  };
+
+  const handleCopySavedResumeLink = async () => {
+    if (!savedProgress) return;
+    try {
+      const code = encodeProgressToCode(savedProgress);
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const inviteSuffix = invitedRawCode ? `&invite=${encodeURIComponent(invitedRawCode)}` : '';
+      const url = `${origin}/?resume=${encodeURIComponent(code)}${inviteSuffix}`;
+      await navigator.clipboard.writeText(url);
+      setResumeLinkCopied(true);
+      window.setTimeout(() => setResumeLinkCopied(false), 2500);
+    } catch {
+      // ignore
+    }
   };
 
   const handleOpenSavedProfile = () => {
@@ -111,9 +188,9 @@ export function MindTemperamentApp() {
     saveLatestProfileToStorage(profile);
     setLatestSavedProfile(profile);
     setSavedProgress(null);
+    setJustSavedBanner(false);
     setActiveProfile(profile);
 
-    // 초대 링크를 통해 들어온 경우 즉시 상대방과 2인 비교 탭으로 연결
     if (invitedPartner) {
       setPartnerProfile(invitedPartner);
       setInitialReportTab('couple');
@@ -137,11 +214,22 @@ export function MindTemperamentApp() {
     setStage('report');
   };
 
+  const handleSaveAndExitFromQuiz = () => {
+    if (typeof window !== 'undefined') {
+      const cleanUrl = invitedRawCode ? `/?invite=${encodeURIComponent(invitedRawCode)}` : '/';
+      window.history.replaceState(null, '', cleanUrl);
+    }
+    setSavedProgress(loadProgressFromStorage());
+    setJustSavedBanner(true);
+    setStage('landing');
+  };
+
   const handleRestartToLanding = () => {
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '/');
     }
     setInvitedPartner(null);
+    setInvitedRawCode(null);
     setPartnerProfile(null);
     setSavedProgress(loadProgressFromStorage());
     setStage('landing');
@@ -154,12 +242,10 @@ export function MindTemperamentApp() {
         nickname={nickname.trim() || '내담자'}
         initialAnswers={resumeState.answers}
         initialIndex={resumeState.index}
+        invitedCode={invitedRawCode}
         invitedByNickname={invitedPartner?.nickname ?? null}
         onComplete={handleQuizComplete}
-        onCancel={() => {
-          setSavedProgress(loadProgressFromStorage());
-          setStage('landing');
-        }}
+        onSaveAndExit={handleSaveAndExitFromQuiz}
       />
     );
   }
@@ -176,10 +262,27 @@ export function MindTemperamentApp() {
     );
   }
 
+  // 저장된 설문 메타 계산
+  const savedTotalQuestions = savedProgress
+    ? getQuestionsByMode(savedProgress.mode).length
+    : 0;
+  const savedAnsweredCount = savedProgress
+    ? Object.keys(savedProgress.answers).length
+    : 0;
+  const savedPct =
+    savedTotalQuestions > 0 ? Math.round((savedAnsweredCount / savedTotalQuestions) * 100) : 0;
+  const savedNextNumber = savedProgress
+    ? findNextUnansweredIndex(
+        savedProgress.mode,
+        savedProgress.answers,
+        savedProgress.currentIndex
+      ) + 1
+    : 1;
+
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-10 sm:py-16">
       {/* 상단 브랜드 바 */}
-      <div className="mb-10 flex flex-wrap items-center justify-between gap-4 border-b border-[#e4e4e7] pb-5">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-[#e4e4e7] pb-5">
         <div className="flex items-center gap-2.5">
           <Compass className="h-5 w-5 text-[#0f766e]" />
           <span className="text-base font-bold tracking-tight text-[#171717]">마음나침반</span>
@@ -193,10 +296,24 @@ export function MindTemperamentApp() {
             className="inline-flex items-center gap-1.5 border border-[#d4d4d8] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#f4f4f5]"
           >
             <History className="h-3.5 w-3.5 text-[#0f766e]" />
-            최근 결과 다시 보기 ({latestSavedProfile.nickname})
+            최근 완료한 결과 보기 ({latestSavedProfile.nickname})
           </button>
         )}
       </div>
+
+      {/* 방금 임시 저장하고 나왔을 때 안내 메시지 */}
+      {justSavedBanner && hasSavedAnswers && (
+        <div className="mb-6 flex items-start gap-2.5 border border-[#15803d] bg-[#f0fdf4] px-4 py-3 text-xs text-[#166534]">
+          <BookmarkCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#15803d]" />
+          <div>
+            <p className="font-bold">설문 진행 상태가 안전하게 임시 저장되었습니다.</p>
+            <p className="mt-0.5">
+              이 브라우저로 다시 접속하시면 언제든 멈춘 지점부터 이어하실 수 있으며, 휴대폰이나 다른 PC에서 이어하시려면 아래{' '}
+              <strong>이어하기 링크 복사</strong> 버튼을 눌러 링크를 보관해 주세요.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 상대방 비교 초대 수신 배너 */}
       {invitedPartner && (
@@ -226,34 +343,84 @@ export function MindTemperamentApp() {
         </div>
       )}
 
-      {/* 이전 중단된 설문 이어하기 배너 */}
-      {savedProgress && Object.keys(savedProgress.answers).length > 0 && (
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-3 border border-[#99f6e4] bg-[#f0fdfa] px-5 py-4">
-          <div className="text-xs text-[#134e4a]">
-            <span className="font-bold">작성 중이던 검사가 있습니다:</span>{' '}
-            {savedProgress.nickname || '내담자'}님 ({savedProgress.mode === 'full' ? '정밀 70문항' : '간편 35문항'} 중{' '}
-            {Object.keys(savedProgress.answers).length}문항 응답 완료)
+      {/* 저장된 설문 이어하기 전용 하이라이트 패널 */}
+      {hasSavedAnswers && savedProgress && (
+        <section
+          aria-label="저장된 설문 이어하기"
+          className="mb-10 border-2 border-[#0f766e] bg-white p-5 sm:p-7"
+        >
+          <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
+            <div className="flex-1 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1 bg-[#0f766e] px-2 py-0.5 font-semibold text-white">
+                  <BookmarkCheck className="h-3.5 w-3.5" />
+                  임시 저장된 설문 있음
+                </span>
+                <span className="font-medium text-[#525252]">
+                  {formatSavedTimeLabel(savedProgress.updatedAt)}
+                </span>
+              </div>
+
+              <h2 className="text-lg font-bold text-[#171717] sm:text-xl">
+                {savedProgress.nickname || '내담자'}님의{' '}
+                {savedProgress.mode === 'full' ? '정밀 70문항' : '간편 35문항'} 검사 ({savedAnsweredCount}/
+                {savedTotalQuestions}문항 완료 · {savedPct}%)
+              </h2>
+
+              <div className="h-2 w-full max-w-lg overflow-hidden bg-[#e4e4e7]">
+                <div
+                  className="h-full bg-[#0f766e] transition-all"
+                  style={{ width: `${Math.max(4, savedPct)}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleResumeQuiz}
+                className="inline-flex items-center gap-2 bg-[#0f766e] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#115e59]"
+              >
+                {savedNextNumber}번 문항부터 이어서 하기
+                <ArrowRight className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopySavedResumeLink}
+                className="inline-flex items-center gap-1.5 border border-[#d4d4d8] bg-white px-3.5 py-3 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#f4f4f5]"
+                title="다른 스마트폰이나 PC에서도 이어서 할 수 있는 링크를 복사합니다"
+              >
+                {resumeLinkCopied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#15803d]" />
+                    이어하기 링크 복사됨
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="h-3.5 w-3.5 text-[#0f766e]" />
+                    다른 기기 이어하기 링크
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  clearProgressFromStorage();
+                  setSavedProgress(null);
+                  setJustSavedBanner(false);
+                  setPendingOverwriteMode(null);
+                }}
+                className="inline-flex items-center gap-1 border border-[#e4e4e7] bg-[#fafafa] px-3 py-3 text-xs font-medium text-[#737373] transition-colors hover:border-[#b91c1c] hover:text-[#b91c1c]"
+                title="임시 저장된 기록 삭제"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                삭제
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleResumeQuiz}
-              className="bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#115e59]"
-            >
-              이어서 진행하기
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clearProgressFromStorage();
-                setSavedProgress(null);
-              }}
-              className="px-2 py-1.5 text-xs text-[#525252] hover:text-[#171717]"
-            >
-              삭제
-            </button>
-          </div>
-        </div>
+        </section>
       )}
 
       {/* 메인 비대칭 2단 히어로 & 검사 시작 패널 */}
@@ -273,7 +440,6 @@ export function MindTemperamentApp() {
             두 가지를 분리해 읽으면 나를 향한 자책이 멈추고 가족·배우자와의 갈등이 통역됩니다.
           </p>
 
-          {/* 3가지 핵심 제공 가치 (구분선 기반 리스트 - 카드 남발 배제) */}
           <div className="divide-y divide-[#e4e4e7] border-t border-b border-[#e4e4e7] pt-2">
             <div className="flex items-start gap-3.5 py-4">
               <Layers className="mt-0.5 h-4 w-4 shrink-0 text-[#0f766e]" />
@@ -315,7 +481,9 @@ export function MindTemperamentApp() {
 
         {/* 우측 인터랙티브 검사 시작 설정 시트 */}
         <div className="lg:col-span-5 border-2 border-[#171717] bg-white p-6 sm:p-8">
-          <h2 className="text-lg font-bold text-[#171717]">검사 시작하기</h2>
+          <h2 className="text-lg font-bold text-[#171717]">
+            {hasSavedAnswers ? '새 검사 시작하기' : '검사 시작하기'}
+          </h2>
           <p className="mt-1 text-xs text-[#525252]">
             리포트와 상담 편지에 표기될 호칭을 입력하고 문항 모드를 선택해 주세요.
           </p>
@@ -343,7 +511,10 @@ export function MindTemperamentApp() {
 
             <button
               type="button"
-              onClick={() => setSelectedMode('quick')}
+              onClick={() => {
+                setSelectedMode('quick');
+                setPendingOverwriteMode(null);
+              }}
               className={`flex w-full items-start justify-between border p-4 text-left transition-all ${
                 selectedMode === 'quick'
                   ? 'border-[#0f766e] bg-[#f0fdfa]'
@@ -368,7 +539,10 @@ export function MindTemperamentApp() {
 
             <button
               type="button"
-              onClick={() => setSelectedMode('full')}
+              onClick={() => {
+                setSelectedMode('full');
+                setPendingOverwriteMode(null);
+              }}
               className={`flex w-full items-start justify-between border p-4 text-left transition-all ${
                 selectedMode === 'full'
                   ? 'border-[#0f766e] bg-[#f0fdfa]'
@@ -392,22 +566,63 @@ export function MindTemperamentApp() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleStartNewQuiz(selectedMode)}
-            className="mt-6 flex w-full items-center justify-center gap-2 bg-[#0f766e] px-5 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#115e59]"
-          >
-            {selectedMode === 'quick' ? '35문항 간편 검사 시작하기' : '70문항 정밀 검사 시작하기'}
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          {/* 덮어쓰기 방지 가드 */}
+          {pendingOverwriteMode ? (
+            <div className="mt-5 border border-[#d97706] bg-[#fffbeb] p-4 text-xs text-[#92400e]">
+              <p className="font-bold text-[#171717]">
+                이미 저장된 설문({savedAnsweredCount}/{savedTotalQuestions}문항)이 있습니다.
+              </p>
+              <p className="mt-1">
+                새 검사를 시작하면 기존 임시 저장 기록이 초기화됩니다. 어떻게 진행할까요?
+              </p>
+              <div className="mt-3 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={handleResumeQuiz}
+                  className="w-full bg-[#0f766e] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#115e59]"
+                >
+                  기존 설문 이어서 하기 ({savedNextNumber}번 문항부터)
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => executeStartFreshQuiz(pendingOverwriteMode)}
+                    className="flex-1 border border-[#b45309] bg-white px-3 py-2 text-xs font-semibold text-[#b45309] hover:bg-[#fef3c7]"
+                  >
+                    기존 기록 지우고 새로 시작
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingOverwriteMode(null)}
+                    className="border border-[#d4d4d8] bg-white px-3 py-2 text-xs text-[#525252]"
+                  >
+                    취소
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleRequestStartNewQuiz(selectedMode)}
+              className={`mt-6 flex w-full items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold transition-colors ${
+                hasSavedAnswers
+                  ? 'border border-[#171717] bg-white text-[#171717] hover:bg-[#f4f4f5]'
+                  : 'bg-[#0f766e] text-white hover:bg-[#115e59]'
+              }`}
+            >
+              {selectedMode === 'quick' ? '35문항 간편 검사 새로 시작' : '70문항 정밀 검사 새로 시작'}
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          )}
 
           <p className="mt-3 text-center text-[11px] text-[#737373]">
-            별도 회원가입 없이 즉시 결과가 제공되며 브라우저에 자동 임시 저장됩니다.
+            문항을 선택할 때마다 자동 저장되며 언제든 멈추고 나중에 이어서 진행할 수 있습니다.
           </p>
         </div>
       </section>
 
-      {/* 하단 7대 척도 아키텍처 매트릭스 (기질 vs 성격 비교표) */}
+      {/* 하단 7대 척도 아키텍처 매트릭스 */}
       <section className="mt-16 border-t border-[#e4e4e7] pt-12">
         <div className="mb-6 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
           <div>
