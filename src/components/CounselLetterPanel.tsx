@@ -28,6 +28,21 @@ const TOPIC_OPTIONS: { id: CounselTopic; label: string }[] = [
   { id: 'work', label: '직장·인간관계 번아웃' },
 ];
 
+const MODEL_OPTIONS = [
+  {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite (권장 · 빠른 응답 & 무료 한도 넉넉)',
+  },
+  {
+    id: 'gemini-3.5-flash',
+    label: 'Gemini 3.5 Flash (균형 · 깊은 문맥 공감)',
+  },
+  {
+    id: 'gemini-3.7-flash',
+    label: 'Gemini 3.7 Flash (고품질 · 심층 추론 상담)',
+  },
+] as const;
+
 const PROMPT_CHIPS: Record<CounselTopic, string[]> = {
   self: [
     '겉으로는 괜찮은 척하지만 밤마다 실수나 걱정이 꼬리를 물어 너무 쉽게 방전됩니다.',
@@ -57,6 +72,8 @@ function extractScoreNumbers(profile: AssessmentProfile): Record<ScaleId, number
 
 export function CounselLetterPanel({ me, partner }: CounselLetterPanelProps) {
   const [topic, setTopic] = useState<CounselTopic>(partner ? 'couple' : 'self');
+  const [selectedModel, setSelectedModel] = useState<string>(MODEL_OPTIONS[0].id);
+  const [usedModel, setUsedModel] = useState<string>('');
   const [concern, setConcern] = useState('');
   const [includePartner, setIncludePartner] = useState<boolean>(Boolean(partner));
   const [ephemeralKey, setEphemeralKey] = useState('');
@@ -92,6 +109,7 @@ export function CounselLetterPanel({ me, partner }: CounselLetterPanelProps) {
         scores: extractScoreNumbers(me),
         concern: concern.trim(),
         topic,
+        model: selectedModel,
         partner:
           partner && includePartner
             ? {
@@ -135,6 +153,7 @@ export function CounselLetterPanel({ me, partner }: CounselLetterPanelProps) {
       }
 
       setSourceType('gemini-live');
+      setUsedModel(res.headers.get('X-Counsel-Model') || selectedModel);
       setNeedsApiKey(false);
 
       if (!res.body) {
@@ -247,6 +266,28 @@ export function CounselLetterPanel({ me, partner }: CounselLetterPanelProps) {
 
       {/* 입력 폼 컨테이너 */}
       <div className="border border-[#e4e4e7] bg-white p-5 sm:p-7">
+        {/* AI 모델 선택 */}
+        <div className="mb-5">
+          <label
+            htmlFor="gemini-model-select"
+            className="mb-2 block text-xs font-semibold uppercase tracking-wider text-[#525252]"
+          >
+            상담 AI 모델 선택
+          </label>
+          <select
+            id="gemini-model-select"
+            value={selectedModel}
+            onChange={(e) => setSelectedModel(e.target.value)}
+            className="w-full border border-[#d4d4d8] bg-[#fafafa] px-3 py-2 text-xs font-medium text-[#171717] focus:border-[#0f766e] focus:bg-white focus:outline-none sm:max-w-md"
+          >
+            {MODEL_OPTIONS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
         {/* 주제 선택 */}
         <div className="mb-5">
           <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-[#525252]">
@@ -383,7 +424,7 @@ export function CounselLetterPanel({ me, partner }: CounselLetterPanelProps) {
               </span>
               {sourceType === 'gemini-live' && (
                 <span className="bg-[#f0fdfa] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#0f766e]">
-                  Gemini Live AI
+                  Gemini Live ({usedModel || selectedModel})
                 </span>
               )}
               {sourceType === 'deterministic-preview' && (

@@ -7,11 +7,21 @@ import { ScaleId } from '@/lib/types';
 
 type CounselTopic = 'self' | 'couple' | 'family' | 'work';
 
+const ALLOWED_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.7-flash',
+  'gemini-3.1-flash-lite',
+] as const;
+
+type AllowedModel = (typeof ALLOWED_MODELS)[number];
+
 interface ValidatedCounselInput {
   nickname: string;
   scores: Record<ScaleId, number>;
   concern: string;
   topic: CounselTopic;
+  model?: AllowedModel;
   partner?: {
     nickname: string;
     scores: Record<ScaleId, number>;
@@ -92,6 +102,10 @@ function validateInput(body: unknown): { data?: ValidatedCounselInput; error?: s
 
   const ephemeralApiKey = sanitizeText(b.ephemeralApiKey, 200) || undefined;
   const previewOnly = b.previewOnly === true;
+  const rawModel = sanitizeText(b.model, 60);
+  const model = (ALLOWED_MODELS as readonly string[]).includes(rawModel)
+    ? (rawModel as AllowedModel)
+    : undefined;
 
   return {
     data: {
@@ -99,6 +113,7 @@ function validateInput(body: unknown): { data?: ValidatedCounselInput; error?: s
       scores,
       concern,
       topic,
+      model,
       partner,
       ephemeralApiKey,
       previewOnly,
@@ -244,21 +259,44 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+  const envModel = process.env.GEMINI_MODEL?.trim();
+  const safeEnvModel: AllowedModel =
+    envModel && (ALLOWED_MODELS as readonly string[]).includes(envModel)
+      ? (envModel as AllowedModel)
+      : 'gemini-3.5-flash-lite';
+  let modelName: AllowedModel = data.model ?? safeEnvModel;
 
   try {
     const ai = new GoogleGenAI({ apiKey: activeApiKey });
     const prompt = buildUserPrompt(data);
 
-    const streamResponse = await ai.models.generateContentStream({
-      model: modelName,
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        maxOutputTokens: 1500,
-        temperature: 0.75,
-      },
-    });
+    let streamResponse;
+    try {
+      streamResponse = await ai.models.generateContentStream({
+        model: modelName,
+        contents: prompt,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+          maxOutputTokens: 4096,
+          temperature: 0.75,
+        },
+      });
+    } catch (primaryErr) {
+      if (modelName !== 'gemini-3.5-flash-lite') {
+        modelName = 'gemini-3.5-flash-lite';
+        streamResponse = await ai.models.generateContentStream({
+          model: modelName,
+          contents: prompt,
+          config: {
+            systemInstruction: SYSTEM_INSTRUCTION,
+            maxOutputTokens: 4096,
+            temperature: 0.75,
+          },
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const encoder = new TextEncoder();
     const readable = new ReadableStream({
