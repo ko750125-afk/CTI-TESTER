@@ -1,36 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 마음나침반 (Mind Temperament & Character Dossier)
 
-## Getting Started
+심리생물학적 **7요인 모델(기질 4요인 + 성격 3요인)** 이론을 기반으로 자체 창작한 문항을 통해 타고난 기질과 후천적 성격을 입체적으로 분석하고, 부부·커플·가족 간의 기질 차이를 통역하며, **Gemini API 기반 실시간 맞춤 상담 편지**를 제공하는 웹 애플리케이션입니다.
 
-First, run the development server:
+> **안내 (Disclaimer)**: 본 서비스는 정식 임상 심리검사(TCI 등)를 대체하지 않는 비임상 자기이해 및 관계 소통 보조 도구이며, 모든 문항과 해석 텍스트는 공개된 학술 이론을 바탕으로 독자적으로 창작되었습니다.
+
+## 주요 기능
+
+1. **이중 검사 모드 선택**:
+   - **간편 진단 (35문항, 약 3분)**: 핵심 기질·성격 흐름을 빠르게 파악
+   - **정밀 진단 (70문항, 약 7분)**: 하위 성향과 역채점 일관성까지 세밀하게 측정
+2. **나 사용 설명서 (입체 프로파일 리포트)**:
+   - 기질 4요인(`NS` 자극추구, `HA` 위험회피, `RD` 사회적 민감성, `PS` 인내력) 정밀 SVG 레이더 차트
+   - 성격 3요인(`SD` 자율성, `CO` 연대감, `ST` 자기초월) 성숙도 스펙트럼 및 마음 근육(회복탄력성) 진단
+   - 기질 조합 프로파일링 및 감정 지뢰밭·현실 회복 처방전
+3. **2인 기질 궁합 & 갈등 통역기**:
+   - 별도 회원가입·DB 없이 URL 코드 공유만으로 배우자·연인·가족과 차트 오버레이 비교
+   - 갈등이 발생하는 근본 기질 온도차 통역 및 상황별 추천 대화 스크립트 제공
+4. **실시간 AI 맞춤 상담 편지 (`/api/counsel`)**:
+   - 사용자의 7요인 점수(및 2인 비교 시 상대방 점수)와 현재 고민을 바탕으로 따뜻하고 현실적인 맞춤형 상담 편지 실시간 생성
+
+## 시작하기
+
+### 1. 환경 변수 설정
+`.env.example`을 복사하여 `.env.local`을 생성하고 `GEMINI_API_KEY`를 입력합니다.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 2. 의존성 설치 및 개발 서버 실행
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm install
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+브라우저에서 `http://localhost:3000`으로 접속합니다.
